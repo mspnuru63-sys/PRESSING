@@ -7,4 +7,4 @@ self.addEventListener('fetch',e=>{const r=e.request;if(r.method!=='GET'||!r.url.
   const net=fetch(r).then(async x=>{if(x.ok)await(await caches.open(C)).put(key,x.clone());return x});
   const slow=new Promise((_,ko)=>setTimeout(ko,4000));
   e.respondWith(Promise.race([net,slow]).catch(async()=>(await caches.match(key))||net));
-  e.waitUntil(net.catch(()=>{}))});
+  e.waitUntil(net.catch(()=>{}))}); 
