@@ -1,5 +1,5 @@
 // Garde l'application sur l'appareil : réseau d'abord (mises à jour), copie locale sans internet
-const C='pressing-v2';
+const C='pressing-v5';
 self.addEventListener('install',e=>{e.waitUntil(caches.open(C).then(c=>c.addAll(['./','manifest.json','icon-180.png','icon-192.png','icon-512.png'])).then(()=>self.skipWaiting()))});
 self.addEventListener('activate',e=>{e.waitUntil(self.clients.claim())});
 self.addEventListener('fetch',e=>{const r=e.request;if(r.method!=='GET'||!r.url.startsWith(self.location.origin))return;
