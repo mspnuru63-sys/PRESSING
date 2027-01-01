@@ -424,8 +424,8 @@ const fait=[];
 function ajouter(a,j,n=1){for(let i=0;i<n;i++){add(a.id,j);fait.push([a.id,a.sv[j].nom])}bip();note('✓ '+n+' × '+a.nom+' : '+a.sv[j].nom)}
 function annuler(){const d=fait.pop();if(!d)return note('Rien à annuler');const i=L.findIndex(l=>l.aid==d[0]&&l.t==d[1]);if(i<0)return annuler();const nom=L[i].nom;less(i);note('Retiré : 1 × '+nom)}
 let attente=null;
-function choisir(a,n,titre){if(a.sv.length==1)return ajouter(a,0,n);attente={a,n};const box=q('.pick');box.innerHTML='';note(titre||n+' × '+a.nom+' : quel service ?');
- a.sv.forEach((s,j)=>{const b=document.createElement('button');b.type='button';b.textContent=s.nom+' · '+f(s.prix);b.onclick=()=>{vider();ajouter(a,j,n)};box.append(b)})}
+function choisir(a,n,titre,cle,pris){if(a.sv.length==1)return ajouter(a,0,n);attente={a,n,cle};const box=q('.pick');box.innerHTML='';note(titre||n+' × '+a.nom+' : quel service ?');
+ a.sv.forEach((s,j)=>{const b=document.createElement('button');b.type='button';b.textContent=s.nom+' · '+f(s.prix);b.onclick=()=>{vider();pris?.();ajouter(a,j,n)};box.append(b)});box.scrollIntoView({block:'nearest'})}
 const vider=()=>{attente=null;q('.pick').innerHTML=''};
 function code(c){const v=String(c).trim().toUpperCase(),a=D.art.find(x=>String(x.code).toUpperCase()==v);
  if(a){son=son||new(window.AudioContext||window.webkitAudioContext)();bip();return choisir(a,1)}
@@ -454,19 +454,29 @@ function comprendre(phrase){const w=mots(phrase),art=D.art.map(a=>({a,n:mots(a.n
  return trouves.map((m,k)=>{const avant=w[m.i-1],n=Math.min(50,+avant||NUM[avant]||1),suite=w.slice(m.fin,trouves[k+1]?.i??w.length);
   return{a:m.a,n,j:service(m.a,suite.length?suite:k?[]:w.slice(0,m.i))}})}
 function service(a,dit){let j=-1,max=0;a.sv.forEach((s,i)=>{const n=mots(s.nom);if(n.length>max&&n.every(x=>dit.some(d=>sim(x,d)>=.75))){j=i;max=n.length}});return j}
-function entendre(alts){if(!alts[0])return;q('.heard').textContent=alts[0];const t=norm(alts[0]);
- if(/^(annule|annuler|retire|retirer|enleve|enlever)$/.test(t)){vider();return annuler()}
- if(/^(panier|terminer|termine|valider)$/.test(t))return panier();
- let r=[];for(const x of alts){r=comprendre(x);if(r.length)break}
- if(!r.length){if(attente){const j=service(attente.a,mots(alts[0]));if(j>=0){const{a,n}=attente;vider();return ajouter(a,j,n)}}return note('Article introuvable : '+alts[0])}
- vider();let flou=null;r.forEach(x=>x.j>=0?ajouter(x.a,x.j,x.n):x.a.sv.length==1?ajouter(x.a,0,x.n):flou=flou||x);if(flou)choisir(flou.a,flou.n)}
+/* un service peut-il encore s'allonger ? « lavage » devient « lavage et repassage » */
+const allongeable=(a,j)=>{const n=mots(a.sv[j].nom);return a.sv.some((s,i)=>{const m=mots(s.nom);return i!=j&&m.length>n.length&&n.every(x=>m.includes(x))})};
+/* appelée dès les premiers mots (fin=false), puis à la fin de la phrase (fin=true) */
+function entendre(etat,alts,fin){clearTimeout(etat.t);const dit=alts[0];if(!dit||etat.clos)return;q('.heard').textContent=dit;const t=norm(dit);
+ const plusTard=()=>{if(!fin)etat.t=setTimeout(()=>entendre(etat,alts,'pause'),700)};
+ if(/^(annule|annuler|retire|retirer|enleve|enlever|panier|terminer|termine|valider)$/.test(t)){if(!fin)return plusTard();etat.clos=true;if(/^(panier|termin|valid)/.test(t))return panier();vider();return annuler()}
+ let r=[];for(const x of fin===true?alts:[dit]){r=comprendre(x);if(r.length)break}
+ if(!r.length){if(attente&&!etat.pris.size){const j=service(attente.a,mots(dit));if(j>=0&&(fin||!allongeable(attente.a,j))){const{a,n}=attente;etat.clos=true;vider();return ajouter(a,j,n)}}
+  if(fin===true&&!etat.pris.size)note('Article introuvable : '+dit);return plusTard()}
+ let flou=null;r.forEach((x,k)=>{if(etat.pris.has(k))return;const j=x.a.sv.length==1?0:x.j;
+  if(j>=0&&(fin||k<r.length-1||x.a.sv.length==1||!allongeable(x.a,j))){etat.pris.add(k);if(attente?.cle?.startsWith(etat.id+':'+k+':'))vider();ajouter(x.a,j,x.n)}
+  else if(j<0&&!flou)flou={...x,k}});
+ if(flou){const cle=etat.id+':'+flou.k+':'+flou.a.id+':'+flou.n;if(attente?.cle!==cle)choisir(flou.a,flou.n,null,cle,()=>etat.pris.add(flou.k))}
+ plusTard()}
+let numero=0;
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
 let rec=null,veut=false,local=false,bloque=false,pret=false;
 function ecouter(){if(!SR||rec||!veut||bloque)return;const r=rec=new SR;r.lang='fr-FR';r.continuous=true;r.interimResults=true;r.maxAlternatives=5;if(local)r.processLocally=true;
+ const phrases={};
  try{const G=window.SpeechRecognitionPhrase;if(G&&local&&'phrases'in r)r.phrases=D.art.slice(0,200).map(a=>new G(a.nom,5))}catch{}
- r.onresult=ev=>{if(rec!==r||!actif())return;for(let i=ev.resultIndex;i<ev.results.length;i++){const x=ev.results[i];if(x.isFinal)entendre(Array.from(x,a=>a.transcript.trim()));else q('.heard').textContent=x[0].transcript}};
+ r.onresult=ev=>{if(rec!==r||!actif())return;for(let i=ev.resultIndex;i<ev.results.length;i++){const x=ev.results[i],etat=phrases[i]||(phrases[i]={id:++numero,pris:new Set()});entendre(etat,Array.from(x,a=>a.transcript.trim()),x.isFinal)}};
  r.onerror=ev=>{if(ev.error=='phrases-not-supported')local=false;else if(['not-allowed','service-not-allowed','audio-capture','language-not-supported','network'].includes(ev.error)){bloque=true;note(ev.error=='network'?'Voix indisponible sans internet. Touchez l’écran pour réessayer.':'Micro indisponible : autorisez-le, puis touchez l’écran.')}};
- r.onend=()=>{if(rec===r){rec=null;setTimeout(ecouter,60)}};
+ r.onend=()=>{Object.values(phrases).forEach(p=>clearTimeout(p.t));if(rec===r){rec=null;setTimeout(ecouter,60)}};
  try{r.start()}catch{rec=null;setTimeout(ecouter,400)}}
 function micOff(){veut=false;const r=rec;rec=null;try{r?.abort()}catch{}}
 async function preparer(){if(pret)return;pret=true;if(SR?.available)try{const o={langs:['fr-FR'],processLocally:true},s=await SR.available(o);local=s=='available'||(s!='unavailable'&&await SR.install(o))}catch{}}
