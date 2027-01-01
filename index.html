@@ -393,4 +393,97 @@ $('nav').innerHTML=k.map(x=>nb(x,main.includes(x)?'':'extra')).join('')+`<button
 $('drawer').innerHTML=`<div class="veil" onclick="menu(0)"></div><aside><button onclick="menu(0)">${svg('x')}<span>Fermer</span></button>${k.filter(x=>!main.includes(x)).map(x=>nb(x,'')).join('')}</aside>`;
 $('title').textContent=tab;$('date').textContent=jd();$('m').innerHTML=V[tab]();horsLigne();if(ouvert&&$('dg').open)$('dg').innerHTML=vuePanier()+`<p>${btn('Fermer',"$('dg').close()")}</p>`}
 const avant=sessionStorage.getItem('pressing-onglet');if(!avant)lavage(D.nom);if(V[avant]){tab=avant;sessionStorage.removeItem('pressing-onglet')}codes();draw();forfait();verifier();setInterval(verifier,20000);addEventListener('online',verifier);document.addEventListener('visibilitychange',()=>document.hidden||verifier());setInterval(forfait,15000);document.addEventListener('visibilitychange',()=>document.hidden?stop():forfait());addEventListener('online',forfait);if('serviceWorker'in navigator&&location.protocol!='file:')navigator.serviceWorker.register('sw.js').catch(x=>swErr=x.message);
-</script></body></html>
+</script><script>
+/* Scan en direct, voix et douchette */
+(()=>{
+let detector=null,frame=0;
+const cv=document.createElement('canvas'),cx=cv.getContext('2d',{willReadFrequently:true});
+const CAMERA={video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720},frameRate:{ideal:30}}};
+async function detecteur(){if('BarcodeDetector'in window&&!detector)try{const x=await BarcodeDetector.getSupportedFormats();if(x.includes('ean_13'))detector=new BarcodeDetector({formats:x})}catch{}}
+async function decode(v){if(detector){const r=await detector.detect(v);return r[0]?.rawValue}
+ const hard=++frame%4==0,W=v.videoWidth,H=v.videoHeight,sh=hard?H:Math.round(H*.5),k=Math.min(1,960/W);cv.width=W*k;cv.height=sh*k;cx.drawImage(v,0,(H-sh)/2,W,sh,0,0,cv.width,cv.height);
+ const r=await ZXingWASM.readBarcodes(cx.getImageData(0,0,cv.width,cv.height),{tryHarder:hard,tryRotate:hard,tryInvert:hard,maxNumberOfSymbols:1});return r.find(x=>x.isValid&&x.text)?.text}
+/* lit en boucle tant que actif() ; un code resté devant la caméra n'est compté qu'une fois */
+function lire(v,actif,trouve){let vu='',quand=0;const tour=async()=>{if(!actif())return;try{if(v.videoWidth){const c=await decode(v);if(c&&actif()){const t=Date.now(),neuf=c!==vu||t-quand>900;vu=c;quand=t;if(neuf)trouve(c)}}}catch(x){console.warn(x)}setTimeout(tour,15)};tour()}
+async function ouvrir(v){await detecteur();const s=await navigator.mediaDevices.getUserMedia(CAMERA);v.srcObject=s;await v.play();s.getVideoTracks()[0].applyConstraints({advanced:[{focusMode:'continuous'}]}).catch(()=>{});return s}
+
+/* La fenêtre « Scanner un code » utilise le même moteur */
+Html5Qrcode.prototype.start=async function(_,__,found){camOff();micOff();
+ const box=document.getElementById(this.id),v=document.createElement('video');v.muted=true;v.playsInline=true;
+ box.className='cam-s';box.innerHTML='';box.append(v,document.createElement('i'));this.on=true;
+ try{this.st=await ouvrir(v)}catch(x){box.className='';box.innerHTML='';throw x}
+ if(!this.on)return this.st.getTracks().forEach(t=>t.stop());lire(v,()=>this.on,found)};
+
+const dock=document.createElement('div');dock.id='live';
+dock.innerHTML='<div class="cam-s"><video muted playsinline></video><i></i></div><p class="msg" aria-live="polite">Présentez un code, ou dites par exemple « deux chemises lavage ».</p><p class="heard mut"></p><div class="pick"></div>';
+const vid=dock.querySelector('video'),q=s=>dock.querySelector(s),note=t=>{q('.msg').textContent=t};
+const css=document.createElement('style');css.textContent='#live{margin-bottom:12px}.cam-s{position:relative;height:150px;border-radius:12px;overflow:hidden;background:#000}.cam-s video{width:100%;height:100%;object-fit:cover}.cam-s i{position:absolute;left:10%;right:10%;top:50%;height:2px;background:#e11d48}#reader.cam-s{height:240px}#live p{margin:4px 0;min-height:1.2em}#live .msg{font-weight:700}#live .pick button{display:block;width:100%;margin-bottom:6px}';document.head.append(css);
+
+/* panier */
+const fait=[];
+function ajouter(a,j,n=1){for(let i=0;i<n;i++){add(a.id,j);fait.push([a.id,a.sv[j].nom])}bip();note('✓ '+n+' × '+a.nom+' : '+a.sv[j].nom)}
+function annuler(){const d=fait.pop();if(!d)return note('Rien à annuler');const i=L.findIndex(l=>l.aid==d[0]&&l.t==d[1]);if(i<0)return annuler();const nom=L[i].nom;less(i);note('Retiré : 1 × '+nom)}
+let attente=null;
+function choisir(a,n,titre){if(a.sv.length==1)return ajouter(a,0,n);attente={a,n};const box=q('.pick');box.innerHTML='';note(titre||n+' × '+a.nom+' : quel service ?');
+ a.sv.forEach((s,j)=>{const b=document.createElement('button');b.type='button';b.textContent=s.nom+' · '+f(s.prix);b.onclick=()=>{vider();ajouter(a,j,n)};box.append(b)})}
+const vider=()=>{attente=null;q('.pick').innerHTML=''};
+function code(c){const v=String(c).trim().toUpperCase(),a=D.art.find(x=>String(x.code).toUpperCase()==v);
+ if(a){son=son||new(window.AudioContext||window.webkitAudioContext)();bip();return choisir(a,1)}
+ const k=D.cmd.find(x=>x.code==v||x.code=='P-'+v||x.ref==v);if(k){bip();return voir(k.id)}note('Code inconnu : '+v)}
+
+/* caméra */
+let flux=null,occupeCam=false,camKo=false;
+const actif=()=>tab=='Nouvelle commande'&&!document.hidden&&!document.querySelector('dialog[open]')&&!['lock','lav'].some(i=>{const x=$(i);return x&&getComputedStyle(x).display!='none'});
+async function camOn(){if(flux||occupeCam||camKo)return;occupeCam=true;try{const s=await ouvrir(vid);
+ if(!actif()){s.getTracks().forEach(t=>t.stop());vid.srcObject=null}else{flux=s;q('.cam-s').hidden=false;lire(vid,()=>flux===s,code)}}
+ catch{camKo=true;q('.cam-s').hidden=true;note('Caméra indisponible : autorisez-la, ou utilisez la douchette.')}occupeCam=false}
+function camOff(){flux?.getTracks().forEach(t=>t.stop());flux=null;vid.srcObject=null}
+
+/* voix */
+const NUM={un:1,une:1,deux:2,trois:3,quatre:4,cinq:5,six:6,sept:7,huit:8,neuf:9,dix:10,onze:11,douze:12,treize:13,quatorze:14,quinze:15,seize:16,vingt:20};
+const norm=s=>String(s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,' ').trim();
+const son_=w=>{if(/\d/.test(w))return w;let s=w.replace(/ph/g,'f').replace(/qu/g,'k').replace(/c(?=[eiy])/g,'s').replace(/c/g,'k').replace(/h/g,'').replace(/y/g,'i').replace(/eau|au/g,'o').replace(/ai|ei/g,'e').replace(/(.)\1+/g,'$1');if(s.length>3)s=s.replace(/[stxde]+$/,'');return s};
+function lev(a,b){let p=Array.from({length:b.length+1},(_,i)=>i);for(let i=1;i<=a.length;i++){const c=[i];for(let j=1;j<=b.length;j++)c[j]=Math.min(p[j]+1,c[j-1]+1,p[j-1]+(a[i-1]!==b[j-1]));p=c}return p[b.length]}
+const sim=(a,b)=>{if(a===b)return 1;const x=son_(a),y=son_(b);return x===y?.93:1-lev(x,y)/Math.max(x.length,y.length,1)};
+const VIDE=/^(de|du|des|le|la|les|l|d|et|plus|avec|en|pour|a|au)$/;
+const mots=s=>norm(s).split(' ').filter(w=>w&&!VIDE.test(w));
+/* repère les articles dans la phrase, puis la quantité et le service de chacun */
+function comprendre(phrase){const w=mots(phrase),art=D.art.map(a=>({a,n:mots(a.nom).join('')})),trouves=[];
+ for(let i=0;i<w.length;){let m=null;for(let l=Math.min(4,w.length-i);l>0;l--){const dit=w.slice(i,i+l).join('');if(/^\d+$/.test(dit)||NUM[w[i]])continue;for(const x of art){const s=sim(dit,x.n);if(s>=.74&&(!m||s>m.s+.001))m={a:x.a,s,i,fin:i+l}}}
+  if(m){trouves.push(m);i=m.fin}else i++}
+ return trouves.map((m,k)=>{const avant=w[m.i-1],n=Math.min(50,+avant||NUM[avant]||1),suite=w.slice(m.fin,trouves[k+1]?.i??w.length);
+  return{a:m.a,n,j:service(m.a,suite.length?suite:k?[]:w.slice(0,m.i))}})}
+function service(a,dit){let j=-1,max=0;a.sv.forEach((s,i)=>{const n=mots(s.nom);if(n.length>max&&n.every(x=>dit.some(d=>sim(x,d)>=.75))){j=i;max=n.length}});return j}
+function entendre(alts){if(!alts[0])return;q('.heard').textContent=alts[0];const t=norm(alts[0]);
+ if(/^(annule|annuler|retire|retirer|enleve|enlever)$/.test(t)){vider();return annuler()}
+ if(/^(panier|terminer|termine|valider)$/.test(t))return panier();
+ let r=[];for(const x of alts){r=comprendre(x);if(r.length)break}
+ if(!r.length){if(attente){const j=service(attente.a,mots(alts[0]));if(j>=0){const{a,n}=attente;vider();return ajouter(a,j,n)}}return note('Article introuvable : '+alts[0])}
+ vider();let flou=null;r.forEach(x=>x.j>=0?ajouter(x.a,x.j,x.n):x.a.sv.length==1?ajouter(x.a,0,x.n):flou=flou||x);if(flou)choisir(flou.a,flou.n)}
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+let rec=null,veut=false,local=false,bloque=false,pret=false;
+function ecouter(){if(!SR||rec||!veut||bloque)return;const r=rec=new SR;r.lang='fr-FR';r.continuous=true;r.interimResults=true;r.maxAlternatives=5;if(local)r.processLocally=true;
+ try{const G=window.SpeechRecognitionPhrase;if(G&&local&&'phrases'in r)r.phrases=D.art.slice(0,200).map(a=>new G(a.nom,5))}catch{}
+ r.onresult=ev=>{if(rec!==r||!actif())return;for(let i=ev.resultIndex;i<ev.results.length;i++){const x=ev.results[i];if(x.isFinal)entendre(Array.from(x,a=>a.transcript.trim()));else q('.heard').textContent=x[0].transcript}};
+ r.onerror=ev=>{if(ev.error=='phrases-not-supported')local=false;else if(['not-allowed','service-not-allowed','audio-capture','language-not-supported','network'].includes(ev.error)){bloque=true;note(ev.error=='network'?'Voix indisponible sans internet. Touchez l’écran pour réessayer.':'Micro indisponible : autorisez-le, puis touchez l’écran.')}};
+ r.onend=()=>{if(rec===r){rec=null;setTimeout(ecouter,60)}};
+ try{r.start()}catch{rec=null;setTimeout(ecouter,400)}}
+function micOff(){veut=false;const r=rec;rec=null;try{r?.abort()}catch{}}
+async function preparer(){if(pret)return;pret=true;if(SR?.available)try{const o={langs:['fr-FR'],processLocally:true},s=await SR.available(o);local=s=='available'||(s!='unavailable'&&await SR.install(o))}catch{}}
+function sync(){if(actif()){camOn();veut=true;preparer().then(ecouter)}else{camOff();micOff()}}
+setInterval(sync,700);document.addEventListener('visibilitychange',sync);
+addEventListener('pointerdown',()=>{camKo=false;if(bloque){bloque=false;setTimeout(sync)}son=son||new(window.AudioContext||window.webkitAudioContext)();son.resume()},true);
+if(!SR)note('Présentez un code. La voix n’est pas disponible sur ce navigateur.');
+
+/* douchette USB ou Bluetooth : frappe très rapide terminée par Entrée */
+let buf='',dernier=0,champ=null,ancien='';
+addEventListener('keydown',ev=>{if(!actif()||ev.ctrlKey||ev.metaKey||ev.altKey)return;const t=performance.now();if(t-dernier>60)buf='';dernier=t;
+ if(ev.key=='Enter'){const c=buf;buf='';if(c.length>=4){ev.preventDefault();ev.stopImmediatePropagation();if(champ){champ.value=ancien;champ.dispatchEvent(new Event('input'))}code(c)}return}
+ if(ev.key.length==1){if(!buf){champ=ev.target.tagName=='INPUT'?ev.target:null;ancien=champ?.value}buf+=ev.key}},true);
+
+/* le panneau se place au-dessus des articles */
+function attacher(){if(tab!='Nouvelle commande'){vider();return}const h=[...$('m').querySelectorAll(':scope>h2')].find(x=>x.textContent.startsWith('Touchez'));if(h&&!dock.isConnected){h.before(dock);if(vid.srcObject)vid.play().catch(()=>{})}}
+const dessiner=draw;draw=function(){dessiner();attacher();setTimeout(sync)};attacher();
+})();
+</script>
+</body></html>
